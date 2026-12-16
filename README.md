@@ -78,6 +78,8 @@ from its settings, else maker and model: `os.hostname()` is always `localhost` o
 - `camera`: the page may use the camera (`getUserMedia`); Android asks the user the first time. The WebView
   also has `BarcodeDetector` with `qr_code` (seen on Android 16), so reading QR codes needs no library:
   Tandem pairs this way.
+- `microphone`: the page may record sound (`getUserMedia` with audio, `MediaRecorder`); Android asks the user
+  the first time.
 
 **Asking the shell**: the preload also defines `globalThis.nodeapk` (a request line on stdout, the answer on
 Node's stdin):

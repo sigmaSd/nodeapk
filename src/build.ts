@@ -70,6 +70,7 @@ export async function build(app: AppConfig, opts: BuildOptions = {}): Promise<st
         multicastLock: app.permissions.includes("multicast"),
         allFiles: app.permissions.includes("all-files"),
         camera: app.permissions.includes("camera"),
+        microphone: app.permissions.includes("microphone"),
       },
       permissions: app.permissions.flatMap((p) => PERMISSIONS[p]),
       icon: app.icon,

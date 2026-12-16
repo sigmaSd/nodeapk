@@ -6,7 +6,7 @@
 //     "icon": "app/icon.png",            launcher icon, a PNG (default: nodeapk's)
 //     "entry": "dist/android.mjs",       the file Node runs, ideally one bundled file
 //     "files": ["app/ui/dist"],          shipped too, at the same paths relative to the project
-//     "permissions": ["multicast"],      optional: "multicast", "all-files", "camera"
+//     "permissions": ["multicast"],      optional: "multicast", "all-files", "camera", "microphone"
 //     "versionCode": 10203               optional: Android's versionCode (default: from version, below)
 //   }
 //
@@ -30,6 +30,12 @@ export const PERMISSIONS = {
   camera: [
     '<uses-permission android:name="android.permission.CAMERA" />',
     '<uses-feature android:name="android.hardware.camera.any" android:required="false" />',
+  ],
+  // the page may record sound (getUserMedia, MediaRecorder): Android asks the user the first time it wants to
+  microphone: [
+    '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
+    '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
+    '<uses-feature android:name="android.hardware.microphone" android:required="false" />',
   ],
 } as const;
 export type Permission = keyof typeof PERMISSIONS;

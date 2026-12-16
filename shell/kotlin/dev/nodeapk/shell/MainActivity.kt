@@ -49,7 +49,9 @@ class MainActivity : Activity() {
   private var multicast: android.net.wifi.WifiManager.MulticastLock? = null
   private var pendingPick: Long? = null // the pickFolder call waiting for the picker
   private var camera = false // the app declared the camera permission
-  private var pendingCamera: PermissionRequest? = null // the page's getUserMedia waiting for Android's answer
+  private var microphone = false // the app declared the microphone permission
+  private var pendingMedia: PermissionRequest? = null // the page's getUserMedia waiting for Android's answer
+  private var pendingResources: Array<String> = emptyArray() // what it gets once Android has said yes
   private val main = Handler(Looper.getMainLooper())
   private var loaded = false // the page is shown
   private var exited = false // Node is gone: its error stays on screen
@@ -61,6 +63,7 @@ class MainActivity : Activity() {
     startedAt = System.nanoTime()
     val options = AppOptions.read(this)
     camera = options.camera
+    microphone = options.microphone
     if (options.multicastLock) multicast = Platform.multicastLock(this)
     if (options.allFiles) Platform.askAllFiles(this)
     Thread({ startNode(options) }, "node-start").start()
@@ -137,11 +140,11 @@ class MainActivity : Activity() {
   }
 
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
-    if (requestCode != CAMERA) return
-    val request = pendingCamera ?: return
-    pendingCamera = null
-    if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-      request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+    if (requestCode != MEDIA) return
+    val request = pendingMedia ?: return
+    pendingMedia = null
+    if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
+      request.grant(pendingResources)
     } else {
       request.deny()
     }
@@ -232,16 +235,21 @@ class MainActivity : Activity() {
       }
       // WebView doesn't forward the page's console anywhere by default
       webChromeClient = object : WebChromeClient() {
-        // the page's getUserMedia: the camera only, for an app that declared it, once Android has granted it
+        // the page's getUserMedia: the camera and the microphone, each for an app that declared it, once
+        // Android has granted it; anything else asked for, refused
         override fun onPermissionRequest(request: PermissionRequest) {
-          if (!camera || PermissionRequest.RESOURCE_VIDEO_CAPTURE !in request.resources) return request.deny()
-          val video = arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
-          if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            return request.grant(video)
-          }
-          pendingCamera?.deny()
-          pendingCamera = request
-          requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA)
+          val allowed = mapOf(
+            PermissionRequest.RESOURCE_VIDEO_CAPTURE to (camera to Manifest.permission.CAMERA),
+            PermissionRequest.RESOURCE_AUDIO_CAPTURE to (microphone to Manifest.permission.RECORD_AUDIO),
+          )
+          if (request.resources.any { allowed[it]?.first != true }) return request.deny()
+          val missing = request.resources.map { allowed[it]!!.second }
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+          if (missing.isEmpty()) return request.grant(request.resources)
+          pendingMedia?.deny()
+          pendingMedia = request
+          pendingResources = request.resources
+          requestPermissions(missing.toTypedArray(), MEDIA)
         }
 
         override fun onConsoleMessage(m: ConsoleMessage): Boolean {
@@ -283,7 +291,7 @@ class MainActivity : Activity() {
   companion object {
     private const val READY_TIMEOUT_S = 30
     private const val PICK_FOLDER = 2
-    private const val CAMERA = 3
+    private const val MEDIA = 3
   }
 }
 
