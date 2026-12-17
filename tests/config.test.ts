@@ -1,6 +1,6 @@
 import "./_env.ts";
 import { expect, test } from "vite-plus/test";
-import { parseConfig, versionCode } from "../src/config.ts";
+import { devBuild, parseConfig, versionCode } from "../src/config.ts";
 
 const pkg = (nodeapk: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
   name: "example",
@@ -41,4 +41,13 @@ test("config: a versionCode written out is used as is, and must be a whole numbe
   expect(parseConfig("/p", pkg({ versionCode: 7 })).versionCode).toBe(7);
   expect(() => parseConfig("/p", pkg({ versionCode: "10203" }))).toThrow(/whole number/);
   expect(() => parseConfig("/p", pkg({ versionCode: 0 }))).toThrow(/whole number/);
+});
+
+test("config: a --dev build is another app, with its own name and icon", () => {
+  const app = parseConfig("/p", pkg({ name: "حفظ", icon: "app/icon.png", devIcon: "app/icon-dev.png" }));
+  expect(devBuild(app)).toMatchObject({ id: "dev.example.app.dev", name: "حفظ Dev", version: "1.2.3-dev" });
+  expect(devBuild(app).icon).toBe("/p/app/icon-dev.png");
+  expect(devBuild(app).versionCode).toBe(app.versionCode);
+  // without a devIcon, nodeapk's own: never the release icon
+  expect(devBuild(parseConfig("/p", pkg({ icon: "app/icon.png" }))).icon).toBeUndefined();
 });

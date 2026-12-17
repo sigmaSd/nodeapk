@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // The nodeapk command:
 //
-//   nodeapk build [dir] [--out <file.apk>] [--keystore <file> [--key-alias <name>] | --unsigned]
+//   nodeapk build [dir] [--out <file.apk>] [--keystore <file> [--key-alias <name>] | --unsigned | --dev]
 //                 [--runtime <archive|node>] [--install] [--serial <device>]
 //   nodeapk keygen <file.keystore> [--name <who signs>]
 //
 // build: the project in `dir` (default: here), from its package.json `nodeapk` block (src/config.ts); with
 // --install, installs it on the phone connected through adb and starts it. Signed with the cache's debug key,
 // or with --keystore (its password in NODEAPK_KEYSTORE_PASSWORD: src/android/apk.ts); --unsigned leaves it
-// unsigned, for a store that signs it itself or checks it against the published one (F-Droid).
+// unsigned, for a store that signs it itself or checks it against the published one (F-Droid). --dev builds
+// the development app instead, beside the release one: its own id, name and icon (src/config.ts devBuild).
 // keygen: a release key, made once and kept (keytool asks for its password).
 
 import { spawn } from "node:child_process";
@@ -17,11 +18,11 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import pkg from "../package.json" with { type: "json" };
 import { build } from "./build.ts";
-import { readConfig } from "./config.ts";
+import { devBuild, readConfig } from "./config.ts";
 import { run } from "./run.ts";
 
 const USAGE = `usage:
-  nodeapk build [dir] [--out <file.apk>] [--keystore <file> [--key-alias <name>] | --unsigned]
+  nodeapk build [dir] [--out <file.apk>] [--keystore <file> [--key-alias <name>] | --unsigned | --dev]
                 [--runtime <archive|node>] [--install] [--serial <device>]
   nodeapk keygen <file.keystore> [--name <who signs>]
 
@@ -37,6 +38,7 @@ async function main(): Promise<void> {
       "key-alias": { type: "string" },
       name: { type: "string" },
       unsigned: { type: "boolean", default: false },
+      dev: { type: "boolean", default: false },
       install: { type: "boolean", default: false },
       serial: { type: "string" },
       help: { type: "boolean", short: "h", default: false },
@@ -58,7 +60,13 @@ async function main(): Promise<void> {
   if (values.unsigned && (values.keystore || values.install)) {
     throw new Error("--unsigned can't be signed with --keystore, nor installed with --install");
   }
-  const app = await readConfig(resolve(arg ?? "."));
+  if (values.dev && (values.keystore || values.unsigned)) {
+    throw new Error(
+      "--dev builds the development app, signed with the debug key: not with --keystore or --unsigned",
+    );
+  }
+  const config = await readConfig(resolve(arg ?? "."));
+  const app = values.dev ? devBuild(config) : config;
   const started = performance.now();
   const apk = await build(app, {
     output: values.out && resolve(values.out),

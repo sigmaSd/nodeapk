@@ -8,6 +8,7 @@
 //     "files": ["app/ui/dist"],          shipped too, at the same paths relative to the project
 //     "permissions": ["multicast"],      optional: "multicast", "all-files", "camera", "microphone"
 //     "versionCode": 10203               optional: Android's versionCode (default: from version, below)
+//     "devIcon": "app/icon-dev.png"      optional: the launcher icon of `--dev` builds (default: nodeapk's)
 //   }
 //
 // Everything is shipped at its path relative to the project, so an entry that finds its files with
@@ -47,6 +48,7 @@ export interface AppConfig {
   version: string;
   versionCode: number;
   icon?: string; // absolute
+  devIcon?: string; // absolute
   entry: string; // relative to dir
   files: string[]; // relative to dir
   permissions: Permission[];
@@ -107,6 +109,7 @@ export function parseConfig(dir: string, pkg: Record<string, unknown>): AppConfi
     version,
     versionCode: code as number,
     icon: block.icon === undefined ? undefined : join(dir, inside("icon", block.icon)),
+    devIcon: block.devIcon === undefined ? undefined : join(dir, inside("devIcon", block.devIcon)),
     entry: inside("entry", block.entry),
     files: files.map((f, i) => inside(`files[${i}]`, f)),
     permissions: permissions as Permission[],
@@ -117,4 +120,19 @@ export function parseConfig(dir: string, pkg: Record<string, unknown>): AppConfi
 export async function readConfig(dir: string): Promise<AppConfig> {
   const pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8")) as Record<string, unknown>;
   return parseConfig(dir, pkg);
+}
+
+/**
+ * The app's development build (`--dev`): another app on the phone, beside the release one (`<id>.dev`, "<name>
+ * Dev", a "-dev" version), with its own icon, so that the two are never mistaken for each other: the project's
+ * `devIcon`, else nodeapk's own. A release key can't sign it: it is for the phone in hand.
+ */
+export function devBuild(app: AppConfig): AppConfig {
+  return {
+    ...app,
+    id: `${app.id}.dev`,
+    name: `${app.name} Dev`,
+    version: `${app.version}-dev`,
+    icon: app.devIcon,
+  };
 }

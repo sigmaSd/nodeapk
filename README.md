@@ -52,6 +52,10 @@ Back up the keystore and its password: losing either means users must uninstall 
 the keystore (base64) and the password as secrets. `--key-alias` picks a key when the keystore has several;
 `NODEAPK_KEY_PASSWORD` is the key's own password when it differs from the keystore's.
 
+**Development builds.** `--dev` builds another app beside the release one: `<id>.dev`, named "<name> Dev",
+with the `devIcon` of the `nodeapk` block (nodeapk's own icon without one), so the two never look alike on the
+phone. Signed with the debug key, for the phone in hand: `npx @sigmasd/nodeapk build --dev --install`.
+
 **Reproducible.** The same sources, Node and build tools give the same APK byte for byte on any machine
 (before signing): a store that builds from source, like F-Droid, can check its build against your published
 APK and ship it with your signature. `--unsigned` leaves the APK unsigned for that. Build the shell from the
