@@ -60,7 +60,8 @@ phone. Signed with the debug key, for the phone in hand: `npx @sigmasd/nodeapk b
 (before signing): a store that builds from source, like F-Droid, can check its build against your published
 APK and ship it with your signature. `--unsigned` leaves the APK unsigned for that. Build the shell from the
 same nodeapk sources on both sides (a git checkout compiles it; the npm package ships it prebuilt), and give
-both the same Node (`--runtime`).
+both the same Node (`--runtime`). `nodeapk fetch` downloads beforehand what a build would (the SDK unless
+`$ANDROID_HOME` has it, kotlinc, Node unless `--runtime` is given), so that the build needs no network.
 
 The app follows the phone's dark mode (the WebView reports it as `prefers-color-scheme`), as it is when the
 app starts.

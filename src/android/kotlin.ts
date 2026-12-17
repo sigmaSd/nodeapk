@@ -16,7 +16,8 @@ const KOTLIN_SHA256 = "7cc140e76daf416a0424a5557f99afd7ca89ebd463ea1101261e3e01c
 /** The lowest Android the shell runs on (Node is built for API 28, runtime/build.sh). */
 export const MIN_SDK = 28;
 
-async function ensureKotlinc(): Promise<string> {
+/** kotlinc, from the cache, downloaded there first (pinned and checked) if it isn't yet. */
+export async function ensureKotlinc(): Promise<string> {
   const dir = join(cacheDir(), "kotlin", KOTLIN);
   const kotlinc = join(dir, "kotlinc", "bin", "kotlinc");
   if (existsSync(kotlinc)) return join(dir, "kotlinc");

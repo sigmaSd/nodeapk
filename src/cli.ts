@@ -3,6 +3,7 @@
 //
 //   nodeapk build [dir] [--out <file.apk>] [--keystore <file> [--key-alias <name>] | --unsigned | --dev]
 //                 [--runtime <archive|node>] [--install] [--serial <device>]
+//   nodeapk fetch [--runtime <archive|node>]
 //   nodeapk keygen <file.keystore> [--name <who signs>]
 //
 // build: the project in `dir` (default: here), from its package.json `nodeapk` block (src/config.ts); with
@@ -10,6 +11,9 @@
 // or with --keystore (its password in NODEAPK_KEYSTORE_PASSWORD: src/android/apk.ts); --unsigned leaves it
 // unsigned, for a store that signs it itself or checks it against the published one (F-Droid). --dev builds
 // the development app instead, beside the release one: its own id, name and icon (src/config.ts devBuild).
+// fetch: what a build downloads, done beforehand, so that the build itself needs no network (F-Droid's
+// prebuild): the Android SDK unless $ANDROID_HOME has it, kotlinc, and Node unless --runtime names the one you
+// build yourself.
 // keygen: a release key, made once and kept (keytool asks for its password).
 
 import { spawn } from "node:child_process";
@@ -17,6 +21,9 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import pkg from "../package.json" with { type: "json" };
+import { ensureKotlinc } from "./android/kotlin.ts";
+import { ensureNode } from "./android/runtime.ts";
+import { ensureSdk } from "./android/sdk.ts";
 import { build } from "./build.ts";
 import { devBuild, readConfig } from "./config.ts";
 import { run } from "./run.ts";
@@ -24,8 +31,10 @@ import { run } from "./run.ts";
 const USAGE = `usage:
   nodeapk build [dir] [--out <file.apk>] [--keystore <file> [--key-alias <name>] | --unsigned | --dev]
                 [--runtime <archive|node>] [--install] [--serial <device>]
+  nodeapk fetch [--runtime <archive|node>]
   nodeapk keygen <file.keystore> [--name <who signs>]
 
+fetch downloads what a build would (SDK, kotlinc, Node), so that the build needs no network.
 A release key's password goes in NODEAPK_KEYSTORE_PASSWORD (and NODEAPK_KEY_PASSWORD if the key's differs).`;
 
 async function main(): Promise<void> {
@@ -50,12 +59,19 @@ async function main(): Promise<void> {
     return;
   }
   const [command, arg] = positionals;
-  if (values.help || (command !== "build" && command !== "keygen")) {
+  if (values.help || !["build", "fetch", "keygen"].includes(command)) {
     console.log(USAGE);
     process.exitCode = values.help ? 0 : 1;
     return;
   }
   if (command === "keygen") return keygen(arg, values.name);
+  if (command === "fetch") {
+    await ensureSdk();
+    await ensureKotlinc();
+    if (!values.runtime) await ensureNode("arm64");
+    console.log("fetched: a build needs no network now");
+    return;
+  }
 
   if (values.unsigned && (values.keystore || values.install)) {
     throw new Error("--unsigned can't be signed with --keystore, nor installed with --install");
