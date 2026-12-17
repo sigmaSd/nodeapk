@@ -61,7 +61,7 @@ phone. Signed with the debug key, for the phone in hand: `npx @sigmasd/nodeapk b
 APK and ship it with your signature. `--unsigned` leaves the APK unsigned for that. Build the shell from the
 same nodeapk sources on both sides (a git checkout compiles it; the npm package ships it prebuilt), and give
 both the same Node (`--runtime`). `nodeapk fetch` downloads beforehand what a build would (the SDK unless
-`$ANDROID_HOME` has it, kotlinc, Node unless `--runtime` is given), so that the build needs no network.
+`$ANDROID_HOME` has it, Node unless `--runtime` is given), so that the build needs no network.
 
 The app follows the phone's dark mode (the WebView reports it as `prefers-color-scheme`), as it is when the
 app starts.
@@ -138,7 +138,7 @@ Lifecycle, checked on the phone:
 - **Node crashes**: the app shows "Node exited with code 1." and Node's last output, scrolled to the
   stack trace (`/api/crash` in the demo, called through `adb forward`).
 - **Memory**: Node's RSS is ~90 MiB with the demo loaded.
-- **APK**: 34 MB (Node is 93 MB uncompressed; the Kotlin shell's dex is 32 KB after R8).
+- **APK**: 34 MB (Node is 93 MB uncompressed; the Java shell's dex is 31 KB).
 
 What this means for the design:
 
@@ -160,10 +160,11 @@ What this means for the design:
 
 ```
 APK
-├── classes.dex               the Kotlin shell (shell/kotlin/), ~30 KB after R8
+├── classes.dex               the Java shell (shell/java/), ~31 KB
 ├── lib/arm64-v8a/libnode.so  Node 24, a normal PIE executable named like a library
 ├── assets/app/               the app's entry and files, at their project paths
 ├── assets/nodeapk.json       the entry and the shell's options (multicast lock, all files)
+├── assets/nodeapk/preload.mjs  loaded before the app (shell/preload.mjs): DNS, globalThis.nodeapk
 └── res/, AndroidManifest.xml
 ```
 
@@ -182,9 +183,9 @@ APK
 ## Layout
 
 ```
-shell/                      the Kotlin shell: AndroidManifest.xml (template), kotlin/, res/, r8.pro
+shell/                      the Java shell: AndroidManifest.xml (template), java/, res/, preload.mjs
 src/cli.ts, build.ts         `nodeapk build`; config.ts reads the package.json block
-src/android/                SDK bootstrap, kotlinc + R8 → dex (cached), Node from node-android (cached),
+src/android/                SDK bootstrap, javac + d8 → dex (cached), Node from node-android (cached),
                             aapt2 + zip + zipalign + apksigner
 demo/                       the demo app (its own package.json): server.ts and probes.ts
 ```
@@ -197,7 +198,8 @@ downloads the pinned release (`src/android/runtime.ts`) and checks its SHA-256.
 
 ## Working on nodeapk
 
-The demo APK (downloads the SDK build tools, kotlinc and Node into `~/.cache/nodeapk` on first use):
+The demo APK (downloads the SDK build tools and Node into `~/.cache/nodeapk` on first use; compiling the
+shell needs a JDK, 17 or newer):
 
 ```bash
 node src/cli.ts build demo            # → demo/dist/dev.nodeapk.demo.apk
@@ -207,8 +209,9 @@ node src/cli.ts build demo --runtime ../node-android/out/node-v24.22.3-android-a
 
 `npm pack` (and publishing) runs `prepack`: `vp pack` bundles the CLI into `dist/cli.mjs` (Node won't strip
 types inside `node_modules`), and `tools/prebuild-dex.ts` compiles the shell into `shell/classes.dex`, shipped
-with the key of its sources, so users never need the Kotlin compiler. From the checkout, `node src/cli.ts`
-compiles the shell itself when its sources change (kotlinc is downloaded once).
+with the key of its sources, so users never need a JDK. From the checkout, `node src/cli.ts` compiles the
+shell itself when its sources change (javac and build-tools' d8: no Kotlin, no library, nothing downloaded,
+so a store like F-Droid builds it with what its image has).
 
 ## Releasing
 

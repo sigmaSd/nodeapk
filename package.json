@@ -25,8 +25,8 @@
     "shell/AndroidManifest.xml",
     "shell/classes.dex",
     "shell/classes.dex.key",
-    "shell/kotlin",
-    "shell/r8.pro",
+    "shell/java",
+    "shell/preload.mjs",
     "shell/res"
   ],
   "type": "module",

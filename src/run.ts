@@ -1,4 +1,4 @@
-// Running the build tools (aapt2, kotlinc, d8, zip, apksigner…) and failing loudly with what they printed.
+// Running the build tools (aapt2, javac, d8, zip, apksigner…) and failing loudly with what they printed.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -39,7 +39,7 @@ export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise
   });
 }
 
-/** nodeapk's cache: the Android SDK, kotlinc, compiled shells, the debug key ($XDG_CACHE_HOME/nodeapk). */
+/** nodeapk's cache: the Android SDK, compiled shells, the debug key ($XDG_CACHE_HOME/nodeapk). */
 export function cacheDir(): string {
   return join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "nodeapk");
 }

@@ -1,6 +1,6 @@
 // Packs an APK: the shell's manifest (filled per app) and resources linked by aapt2, then the dex, Node
 // (lib/<abi>/libnode.so), the app's files (assets/app/) and the shell's runtime options
-// (assets/nodeapk.json) added to the zip, aligned and debug-signed.
+// (assets/nodeapk.json) and preload (assets/nodeapk/preload.mjs) added to the zip, aligned and debug-signed.
 //
 // The same inputs give the same APK, byte for byte, on any machine (before signing): files are added in a
 // fixed order with a fixed time and mode, so a store that builds from source (F-Droid) can check its build
@@ -14,12 +14,12 @@ import { existsSync } from "node:fs";
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { cacheDir, run } from "../run.ts";
-import { ensureShellDex } from "./kotlin.ts";
+import { ensureShellDex } from "./shell.ts";
 import type { Sdk } from "./sdk.ts";
 
 export interface ApkOptions {
   sdk: Sdk;
-  shellDir: string; // shell/: AndroidManifest.xml, res/, kotlin/
+  shellDir: string; // shell/: AndroidManifest.xml, res/, java/
   packageName: string; // e.g. dev.nodeapk.demo
   label: string; // the launcher name
   versionName: string;
@@ -138,6 +138,9 @@ export async function buildApk(opts: ApkOptions): Promise<string> {
     }
     await cp(opts.appDir, join(stage, "assets", "app"), { recursive: true });
     await writeFile(join(stage, "assets", "nodeapk.json"), JSON.stringify(opts.runtime));
+    // the preload Node loads before the app (the shell writes it out at start: Platform.java)
+    await mkdir(join(stage, "assets", "nodeapk"));
+    await cp(join(opts.shellDir, "preload.mjs"), join(stage, "assets", "nodeapk", "preload.mjs"));
     await addToZip(base, stage);
 
     await mkdir(dirname(opts.output), { recursive: true });

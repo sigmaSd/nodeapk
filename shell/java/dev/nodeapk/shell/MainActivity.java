@@ -1,0 +1,384 @@
+// The nodeapk shell: one activity that starts the app's Node server and shows it in a WebView.
+//
+// Flow: copy the app's files from the APK's assets/app/ to files/app/ (Node can't read inside the APK;
+// copied again only when the APK changes), start Node on the entry named in assets/nodeapk.json
+// (NodeProcess; environment and options from Platform), wait for its
+// ready line, load the announced http://127.0.0.1:PORT/ URL. If Node exits, the WebView is replaced by
+// the error and the last lines Node printed. Node is stopped with the activity.
+//
+// A slow start only gets a note, never a final error: when the app is in the background, Android (and
+// vendor freezers such as Xiaomi's GreezeManager) freeze the app's whole cgroup, Node included, and the
+// timer can run out while nothing was allowed to run. The ready line still loads the page when it comes.
+//
+// Java against android.jar alone, compiled by javac and d8 (no Gradle, no AndroidX, no Kotlin: F-Droid
+// builds it with what its image has): see src/android/shell.ts and shell/AndroidManifest.xml.
+// Cleartext HTTP is allowed to 127.0.0.1 only (res/xml/network_security_config.xml).
+package dev.nodeapk.shell;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.ConsoleMessage;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public class MainActivity extends Activity {
+  private static final int READY_TIMEOUT_S = 30;
+  private static final int PICK_FOLDER = 2;
+  private static final int MEDIA = 3;
+  private static final int NOTIFICATIONS = 4;
+
+  private WebView webView;
+  private TextView status;
+  private ScrollView statusScroll;
+  private ImageView splash; // the app's icon while Node starts, as Android apps do
+  private NodeProcess node;
+  private WifiManager.MulticastLock multicast;
+  private Long pendingPick; // the pickFolder call waiting for the picker
+  private boolean camera = false; // the app declared the camera permission
+  private boolean microphone = false; // the app declared the microphone permission
+  private boolean background = false; // the app declared the background permission
+  private boolean askedNotifications = false;
+  private PermissionRequest pendingMedia; // the page's getUserMedia waiting for Android's answer
+  private String[] pendingResources = new String[0]; // what it gets once Android has said yes
+  private final Handler main = new Handler(Looper.getMainLooper());
+  private boolean loaded = false; // the page is shown
+  private boolean exited = false; // Node is gone: its error stays on screen
+  private long startedAt = 0L;
+
+  @Override
+  protected void onCreate(Bundle savedInstanceState) {
+    super.onCreate(savedInstanceState);
+    buildViews();
+    startedAt = System.nanoTime();
+    AppOptions options;
+    try {
+      options = AppOptions.read(this);
+    } catch (Exception e) {
+      exited = true;
+      showError("Could not read assets/nodeapk.json: " + e, "");
+      return;
+    }
+    camera = options.camera;
+    microphone = options.microphone;
+    background = options.background;
+    if (options.multicastLock) multicast = Platform.multicastLock(this);
+    if (options.allFiles) Platform.askAllFiles(this);
+    new Thread(() -> startNode(options), "node-start").start();
+    main.postDelayed(() -> {
+      if (!loaded && !exited && !isFinishing()) {
+        splash.setVisibility(View.GONE);
+        statusScroll.setVisibility(View.VISIBLE);
+        status.setText("Still waiting for Node's ready line after " + READY_TIMEOUT_S + " s…");
+      }
+    }, READY_TIMEOUT_S * 1000L);
+  }
+
+  @Override
+  protected void onDestroy() {
+    if (background) BusyService.set(this, null);
+    if (node != null) node.stop();
+    if (multicast != null) multicast.release();
+    webView.destroy();
+    super.onDestroy();
+  }
+
+  @Override
+  @SuppressWarnings("deprecation") // still the simplest back handling without AndroidX
+  public void onBackPressed() {
+    if (webView.getVisibility() == View.VISIBLE && webView.canGoBack()) webView.goBack();
+    else super.onBackPressed();
+  }
+
+  private void startNode(AppOptions options) {
+    try {
+      File app = extractApp();
+      File entry = new File(app, options.entry);
+      File data = new File(getFilesDir(), "data");
+      data.mkdirs();
+      File cache = new File(getCacheDir(), "node");
+      cache.mkdirs();
+      File tmp = new File(getCacheDir(), "tmp");
+      tmp.mkdirs();
+      String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+      Map<String, String> env = new HashMap<>();
+      env.put("HOME", getFilesDir().getPath());
+      env.put("TMPDIR", tmp.getPath());
+      env.put("NODEAPK_DATA", data.getPath());
+      env.put("NODEAPK_CACHE", cache.getPath());
+      env.put("NODEAPK_PACKAGE", getPackageName());
+      env.put("NODEAPK_VERSION", version != null ? version : "");
+      env.put("NODEAPK_DNS", Platform.dnsServers(this));
+      env.put("LANG", Platform.lang());
+      env.put("NODEAPK_DEVICE_NAME", Platform.deviceName(this));
+      File preload = Platform.preload(this);
+      File nodeBin = new File(getApplicationInfo().nativeLibraryDir, "libnode.so");
+      NodeProcess process = new NodeProcess(
+        nodeBin, Arrays.asList("--import", preload.toURI().toString()), entry, app, env,
+        new NodeProcess.Listener() {
+          @Override
+          public void onReady(String url) {
+            main.post(() -> MainActivity.this.onReady(url));
+          }
+
+          @Override
+          public void onCall(Call call) {
+            main.post(() -> MainActivity.this.onCall(call));
+          }
+
+          @Override
+          public void onExit(int code, String output) {
+            main.post(() -> {
+              exited = true;
+              showError("Node exited with code " + code + ".", output);
+            });
+          }
+        });
+      node = process;
+      process.start();
+    } catch (Exception e) {
+      Log.e(NodeProcess.TAG, "could not start node", e);
+      main.post(() -> {
+        exited = true;
+        showError("Could not start Node: " + e, "");
+      });
+    }
+  }
+
+  /** What Node asks of the shell (globalThis.nodeapk in the preload). */
+  private void onCall(Call call) {
+    NodeProcess node = this.node;
+    if (node == null) return;
+    switch (call.method) {
+      case "pickFolder":
+        if (pendingPick != null) {
+          node.reply(call.id, null, "a folder picker is already open");
+          return;
+        }
+        try {
+          startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER);
+          pendingPick = call.id;
+        } catch (Exception e) {
+          node.reply(call.id, null, "no folder picker on this phone: " + e);
+        }
+        return;
+      case "busy":
+        if (!background) {
+          node.reply(call.id, null, "the app didn't ask for the background permission");
+          return;
+        }
+        String text = call.args.isNull(0) ? null : call.args.optString(0);
+        // Android 13+: showing the notification needs the user's yes, asked once; the app keeps running
+        // either way (the notification is then only in the task manager)
+        if (text != null && Build.VERSION.SDK_INT >= 33 && !askedNotifications
+          && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+          askedNotifications = true;
+          requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATIONS);
+        }
+        try {
+          BusyService.set(this, text);
+          node.reply(call.id, null);
+        } catch (Exception e) {
+          node.reply(call.id, null, "could not keep the app running: " + e);
+        }
+        return;
+      default:
+        node.reply(call.id, null, "unknown nodeapk call " + call.method);
+    }
+  }
+
+  @Override
+  public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+    if (requestCode != MEDIA) return;
+    PermissionRequest request = pendingMedia;
+    if (request == null) return;
+    pendingMedia = null;
+    boolean granted = grantResults.length > 0;
+    for (int result : grantResults) if (result != PackageManager.PERMISSION_GRANTED) granted = false;
+    if (granted) request.grant(pendingResources);
+    else request.deny();
+  }
+
+  @Override
+  @SuppressWarnings("deprecation") // still the simplest way without AndroidX
+  protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    if (requestCode != PICK_FOLDER) {
+      super.onActivityResult(requestCode, resultCode, data);
+      return;
+    }
+    Long id = pendingPick;
+    if (id == null) return;
+    pendingPick = null;
+    Uri uri = data != null ? data.getData() : null;
+    String path = resultCode == RESULT_OK && uri != null ? Platform.treePath(uri) : null;
+    if (uri != null && path == null) Log.w(NodeProcess.TAG, "picked " + uri + ", which isn't a local folder");
+    if (node != null) node.reply(id, path);
+  }
+
+  /** Copy assets/app/ to files/app/ unless this APK's copy is already there. */
+  private File extractApp() throws Exception {
+    File dir = new File(getFilesDir(), "app");
+    File stamp = new File(dir, ".nodeapk-installed");
+    String version = Long.toString(getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime);
+    if (stamp.isFile() && Io.read(stamp).equals(version)) return dir;
+    Io.deleteRecursively(dir);
+    copyAssets("app", dir);
+    Io.write(stamp, version);
+    return dir;
+  }
+
+  private void copyAssets(String path, File to) throws IOException {
+    String[] children = getAssets().list(path);
+    if (children == null || children.length == 0) {
+      to.getParentFile().mkdirs();
+      Io.copy(getAssets().open(path), to);
+      return;
+    }
+    to.mkdirs();
+    for (String child : children) copyAssets(path + "/" + child, new File(to, child));
+  }
+
+  private void onReady(String url) {
+    if (isFinishing() || loaded || exited) return;
+    loaded = true;
+    Log.i(NodeProcess.TAG, "ready after " + (System.nanoTime() - startedAt) / 1_000_000 + " ms: " + url);
+    statusScroll.setVisibility(View.GONE);
+    // the icon stays over the WebView until the page has loaded (onPageFinished): no blank flash between
+    webView.setVisibility(View.VISIBLE);
+    webView.loadUrl(url);
+  }
+
+  private void showError(String message, String output) {
+    if (isFinishing()) return;
+    webView.setVisibility(View.GONE);
+    statusScroll.setVisibility(View.VISIBLE);
+    splash.setVisibility(View.GONE);
+    status.setTextColor(Color.rgb(0xb0, 0x20, 0x20));
+    status.setText(output.isEmpty() ? message : message + "\n\n" + output);
+    // The cause (an exception's stack trace) is printed last
+    statusScroll.post(() -> statusScroll.fullScroll(View.FOCUS_DOWN));
+  }
+
+  private static boolean isLocal(Uri uri) {
+    return "http".equals(uri.getScheme()) && "127.0.0.1".equals(uri.getHost());
+  }
+
+  @SuppressWarnings("deprecation") // the window insets: the replacements need API 30, the shell runs from 28
+  private void buildViews() {
+    webView = new WebView(this);
+    webView.setVisibility(View.GONE);
+    WebSettings settings = webView.getSettings();
+    settings.setJavaScriptEnabled(true);
+    settings.setDomStorageEnabled(true);
+    settings.setAllowFileAccess(false);
+    settings.setAllowContentAccess(false);
+    // the app's own page: its media (a camera preview started after getUserMedia, say) may play on its own
+    settings.setMediaPlaybackRequiresUserGesture(false);
+    webView.setWebViewClient(new WebViewClient() {
+      @Override
+      public void onPageFinished(WebView view, String url) {
+        splash.setVisibility(View.GONE);
+      }
+
+      // The app's own pages stay here; any other link opens in the browser
+      @Override
+      public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+        if (isLocal(request.getUrl())) return false;
+        try {
+          startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl()));
+        } catch (Exception e) {
+          // No app handles that link: nothing to open
+        }
+        return true;
+      }
+    });
+    // WebView doesn't forward the page's console anywhere by default
+    webView.setWebChromeClient(new WebChromeClient() {
+      // the page's getUserMedia: the camera and the microphone, each for an app that declared it, once
+      // Android has granted it; anything else asked for, refused
+      @Override
+      public void onPermissionRequest(PermissionRequest request) {
+        List<String> missing = new ArrayList<>();
+        for (String resource : request.getResources()) {
+          String permission;
+          if (resource.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE) && camera) permission = Manifest.permission.CAMERA;
+          else if (resource.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE) && microphone) permission = Manifest.permission.RECORD_AUDIO;
+          else {
+            request.deny();
+            return;
+          }
+          if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) missing.add(permission);
+        }
+        if (missing.isEmpty()) {
+          request.grant(request.getResources());
+          return;
+        }
+        if (pendingMedia != null) pendingMedia.deny();
+        pendingMedia = request;
+        pendingResources = request.getResources();
+        requestPermissions(missing.toArray(new String[0]), MEDIA);
+      }
+
+      @Override
+      public boolean onConsoleMessage(ConsoleMessage m) {
+        Log.i(NodeProcess.TAG, "[console] " + m.sourceId() + ":" + m.lineNumber() + " " + m.message());
+        return true;
+      }
+    });
+    status = new TextView(this);
+    status.setTypeface(Typeface.MONOSPACE);
+    status.setTextSize(13f);
+    status.setTextIsSelectable(true);
+    status.setPadding(32, 32, 32, 32);
+    statusScroll = new ScrollView(this);
+    statusScroll.addView(status);
+    statusScroll.setVisibility(View.GONE);
+    // the launcher icon, centred: Android 12+ shows the same at launch, so the start looks like one screen
+    splash = new ImageView(this);
+    splash.setImageResource(getApplicationInfo().icon);
+    int iconSize = (int) (96 * getResources().getDisplayMetrics().density);
+
+    // Edge-to-edge is forced from targetSdk 35: pad a container by the system bars (WebView ignores its
+    // own padding)
+    FrameLayout root = new FrameLayout(this);
+    FrameLayout.LayoutParams match =
+      new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+    root.addView(webView, match);
+    root.addView(statusScroll, new FrameLayout.LayoutParams(match));
+    root.addView(splash, new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER));
+    root.setOnApplyWindowInsetsListener((v, insets) -> {
+      v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+      return insets.consumeSystemWindowInsets();
+    });
+    setContentView(root);
+  }
+}
