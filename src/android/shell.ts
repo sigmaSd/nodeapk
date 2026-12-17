@@ -1,7 +1,11 @@
 // Compiles the Java shell (shell/java/) to classes.dex: javac against android.jar (java.* from it too, as on
 // the device), then d8 from build-tools. Nothing else: no Kotlin, no library, nothing downloaded, so F-Droid
-// builds it with its image's JDK. The dex is cached under a hash of the sources and the javac version:
+// builds it with its image's JDK. The dex is cached under a hash of the sources:
 // editing the shell rebuilds it, nothing else does.
+//
+// The same dex from any JDK, so that a store's build matches the developer's: javac's own names change between
+// versions (lambdas' numbers, the accessors an inner class needs to reach a private member), so the shell
+// has no lambdas, and what its inner classes use isn't private. Checked: JDK 21 (F-Droid's image) and 25.
 
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";

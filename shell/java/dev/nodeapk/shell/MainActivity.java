@@ -12,6 +12,8 @@
 //
 // Java against android.jar alone, compiled by javac and d8 (no Gradle, no AndroidX, no Kotlin: F-Droid
 // builds it with what its image has): see src/android/shell.ts and shell/AndroidManifest.xml.
+// No lambdas, no inner class that captures a local variable, and nothing an inner class uses is private: any
+// JDK then gives the same dex (src/android/shell.ts).
 // Cleartext HTTP is allowed to 127.0.0.1 only (res/xml/network_security_config.xml).
 package dev.nodeapk.shell;
 
@@ -27,10 +29,12 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.webkit.ConsoleMessage;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
@@ -50,36 +54,39 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-public class MainActivity extends Activity {
-  private static final int READY_TIMEOUT_S = 30;
-  private static final int PICK_FOLDER = 2;
-  private static final int MEDIA = 3;
-  private static final int NOTIFICATIONS = 4;
+public class MainActivity extends Activity implements Handler.Callback {
+  static final int READY_TIMEOUT_S = 30;
+  static final int PICK_FOLDER = 2;
+  static final int MEDIA = 3;
+  static final int NOTIFICATIONS = 4;
 
-  private WebView webView;
-  private TextView status;
-  private ScrollView statusScroll;
-  private ImageView splash; // the app's icon while Node starts, as Android apps do
-  private NodeProcess node;
-  private WifiManager.MulticastLock multicast;
-  private Long pendingPick; // the pickFolder call waiting for the picker
-  private boolean camera = false; // the app declared the camera permission
-  private boolean microphone = false; // the app declared the microphone permission
-  private boolean background = false; // the app declared the background permission
-  private boolean askedNotifications = false;
-  private PermissionRequest pendingMedia; // the page's getUserMedia waiting for Android's answer
-  private String[] pendingResources = new String[0]; // what it gets once Android has said yes
-  private final Handler main = new Handler(Looper.getMainLooper());
-  private boolean loaded = false; // the page is shown
-  private boolean exited = false; // Node is gone: its error stays on screen
-  private long startedAt = 0L;
+  WebView webView;
+  TextView status;
+  ScrollView statusScroll;
+  ImageView splash; // the app's icon while Node starts, as Android apps do
+  NodeProcess node;
+  WifiManager.MulticastLock multicast;
+  Long pendingPick; // the pickFolder call waiting for the picker
+  boolean camera = false; // the app declared the camera permission
+  boolean microphone = false; // the app declared the microphone permission
+  boolean background = false; // the app declared the background permission
+  boolean askedNotifications = false;
+  PermissionRequest pendingMedia; // the page's getUserMedia waiting for Android's answer
+  String[] pendingResources = new String[0]; // what it gets once Android has said yes
+  // What Node's threads report reaches the main thread as messages (handleMessage), not as closures: see
+  // the note at the top
+  final Handler main = new Handler(Looper.getMainLooper(), this);
+  static final int READY = 1, CALL = 2, EXITED = 3, FAILED = 4;
+  AppOptions options;
+  boolean loaded = false; // the page is shown
+  boolean exited = false; // Node is gone: its error stays on screen
+  long startedAt = 0L;
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
     buildViews();
     startedAt = System.nanoTime();
-    AppOptions options;
     try {
       options = AppOptions.read(this);
     } catch (Exception e) {
@@ -92,12 +99,20 @@ public class MainActivity extends Activity {
     background = options.background;
     if (options.multicastLock) multicast = Platform.multicastLock(this);
     if (options.allFiles) Platform.askAllFiles(this);
-    new Thread(() -> startNode(options), "node-start").start();
-    main.postDelayed(() -> {
-      if (!loaded && !exited && !isFinishing()) {
-        splash.setVisibility(View.GONE);
-        statusScroll.setVisibility(View.VISIBLE);
-        status.setText("Still waiting for Node's ready line after " + READY_TIMEOUT_S + " s…");
+    new Thread(new Runnable() {
+      @Override
+      public void run() {
+        startNode();
+      }
+    }, "node-start").start();
+    main.postDelayed(new Runnable() {
+      @Override
+      public void run() {
+        if (!loaded && !exited && !isFinishing()) {
+          splash.setVisibility(View.GONE);
+          statusScroll.setVisibility(View.VISIBLE);
+          status.setText("Still waiting for Node's ready line after " + READY_TIMEOUT_S + " s…");
+        }
       }
     }, READY_TIMEOUT_S * 1000L);
   }
@@ -118,7 +133,7 @@ public class MainActivity extends Activity {
     else super.onBackPressed();
   }
 
-  private void startNode(AppOptions options) {
+  void startNode() {
     try {
       File app = extractApp();
       File entry = new File(app, options.entry);
@@ -146,35 +161,52 @@ public class MainActivity extends Activity {
         new NodeProcess.Listener() {
           @Override
           public void onReady(String url) {
-            main.post(() -> MainActivity.this.onReady(url));
+            main.obtainMessage(READY, url).sendToTarget();
           }
 
           @Override
           public void onCall(Call call) {
-            main.post(() -> MainActivity.this.onCall(call));
+            main.obtainMessage(CALL, call).sendToTarget();
           }
 
           @Override
           public void onExit(int code, String output) {
-            main.post(() -> {
-              exited = true;
-              showError("Node exited with code " + code + ".", output);
-            });
+            main.obtainMessage(EXITED, code, 0, output).sendToTarget();
           }
         });
       node = process;
       process.start();
     } catch (Exception e) {
       Log.e(NodeProcess.TAG, "could not start node", e);
-      main.post(() -> {
+      main.obtainMessage(FAILED, "Could not start Node: " + e).sendToTarget();
+    }
+  }
+
+  /** On the main thread: what Node's threads reported (startNode). */
+  @Override
+  public boolean handleMessage(Message message) {
+    switch (message.what) {
+      case READY:
+        onReady((String) message.obj);
+        return true;
+      case CALL:
+        onCall((Call) message.obj);
+        return true;
+      case EXITED:
         exited = true;
-        showError("Could not start Node: " + e, "");
-      });
+        showError("Node exited with code " + message.arg1 + ".", (String) message.obj);
+        return true;
+      case FAILED:
+        exited = true;
+        showError((String) message.obj, "");
+        return true;
+      default:
+        return false;
     }
   }
 
   /** What Node asks of the shell (globalThis.nodeapk in the preload). */
-  private void onCall(Call call) {
+  void onCall(Call call) {
     NodeProcess node = this.node;
     if (node == null) return;
     switch (call.method) {
@@ -244,7 +276,7 @@ public class MainActivity extends Activity {
   }
 
   /** Copy assets/app/ to files/app/ unless this APK's copy is already there. */
-  private File extractApp() throws Exception {
+  File extractApp() throws Exception {
     File dir = new File(getFilesDir(), "app");
     File stamp = new File(dir, ".nodeapk-installed");
     String version = Long.toString(getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime);
@@ -255,7 +287,7 @@ public class MainActivity extends Activity {
     return dir;
   }
 
-  private void copyAssets(String path, File to) throws IOException {
+  void copyAssets(String path, File to) throws IOException {
     String[] children = getAssets().list(path);
     if (children == null || children.length == 0) {
       to.getParentFile().mkdirs();
@@ -266,7 +298,7 @@ public class MainActivity extends Activity {
     for (String child : children) copyAssets(path + "/" + child, new File(to, child));
   }
 
-  private void onReady(String url) {
+  void onReady(String url) {
     if (isFinishing() || loaded || exited) return;
     loaded = true;
     Log.i(NodeProcess.TAG, "ready after " + (System.nanoTime() - startedAt) / 1_000_000 + " ms: " + url);
@@ -276,7 +308,7 @@ public class MainActivity extends Activity {
     webView.loadUrl(url);
   }
 
-  private void showError(String message, String output) {
+  void showError(String message, String output) {
     if (isFinishing()) return;
     webView.setVisibility(View.GONE);
     statusScroll.setVisibility(View.VISIBLE);
@@ -284,15 +316,20 @@ public class MainActivity extends Activity {
     status.setTextColor(Color.rgb(0xb0, 0x20, 0x20));
     status.setText(output.isEmpty() ? message : message + "\n\n" + output);
     // The cause (an exception's stack trace) is printed last
-    statusScroll.post(() -> statusScroll.fullScroll(View.FOCUS_DOWN));
+    statusScroll.post(new Runnable() {
+      @Override
+      public void run() {
+        statusScroll.fullScroll(View.FOCUS_DOWN);
+      }
+    });
   }
 
-  private static boolean isLocal(Uri uri) {
+  static boolean isLocal(Uri uri) {
     return "http".equals(uri.getScheme()) && "127.0.0.1".equals(uri.getHost());
   }
 
   @SuppressWarnings("deprecation") // the window insets: the replacements need API 30, the shell runs from 28
-  private void buildViews() {
+  void buildViews() {
     webView = new WebView(this);
     webView.setVisibility(View.GONE);
     WebSettings settings = webView.getSettings();
@@ -374,10 +411,13 @@ public class MainActivity extends Activity {
     root.addView(webView, match);
     root.addView(statusScroll, new FrameLayout.LayoutParams(match));
     root.addView(splash, new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER));
-    root.setOnApplyWindowInsetsListener((v, insets) -> {
-      v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-      return insets.consumeSystemWindowInsets();
+    root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+      @Override
+      public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+        v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+          insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+        return insets.consumeSystemWindowInsets();
+      }
     });
     setContentView(root);
   }

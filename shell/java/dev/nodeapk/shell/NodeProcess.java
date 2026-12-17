@@ -47,10 +47,10 @@ final class Call {
 
 /** The ready line a nodeapk app prints once its server listens, and the calls it makes. */
 final class ReadyLine {
-  private ReadyLine() {}
+  ReadyLine() {}
 
-  private static final Pattern PATTERN = Pattern.compile("^nodeapk: (http://127\\.0\\.0\\.1:\\d{1,5}/\\S*)\\s*$");
-  private static final String CALL = "nodeapk:call ";
+  static final Pattern PATTERN = Pattern.compile("^nodeapk: (http://127\\.0\\.0\\.1:\\d{1,5}/\\S*)\\s*$");
+  static final String CALL = "nodeapk:call ";
 
   /** The URL announced by `line`, or null when it is any other output. */
   static String parse(String line) {
@@ -73,7 +73,7 @@ final class ReadyLine {
 
 final class NodeProcess {
   static final String TAG = "nodeapk";
-  private static final int TAIL_LINES = 60;
+  static final int TAIL_LINES = 60;
 
   interface Listener {
     void onReady(String url);
@@ -83,15 +83,15 @@ final class NodeProcess {
     void onExit(int code, String output);
   }
 
-  private final File node;
-  private final List<String> nodeArgs;
-  private final File entry;
-  private final File cwd;
-  private final Map<String, String> env;
-  private final Listener listener;
-  private final ArrayDeque<String> tail = new ArrayDeque<>();
-  private Process process;
-  private volatile boolean stopping = false;
+  final File node;
+  final List<String> nodeArgs;
+  final File entry;
+  final File cwd;
+  final Map<String, String> env;
+  final Listener listener;
+  final ArrayDeque<String> tail = new ArrayDeque<>();
+  volatile Process process; // set before the threads that read it start
+  volatile boolean stopping = false;
 
   NodeProcess(File node, List<String> nodeArgs, File entry, File cwd, Map<String, String> env, Listener listener) {
     this.node = node;
@@ -112,32 +112,38 @@ final class NodeProcess {
     Process p = builder.start();
     process = p;
     Log.i(TAG, "started " + node.getPath() + " " + entry.getPath());
-    reader("stdout", p.getInputStream(), line -> {
-      String url = ReadyLine.parse(line);
-      if (url != null) listener.onReady(url);
-      Call call = ReadyLine.call(line);
-      if (call != null) listener.onCall(call);
-    });
-    reader("stderr", p.getErrorStream(), line -> {});
-    new Thread(() -> {
-      int code;
-      try {
-        code = p.waitFor();
-      } catch (InterruptedException e) {
-        return;
+    new Reader(this, "stdout", p.getInputStream(), new LineHandler() {
+      @Override
+      public void onLine(String line) {
+        String url = ReadyLine.parse(line);
+        if (url != null) listener.onReady(url);
+        Call call = ReadyLine.call(line);
+        if (call != null) listener.onCall(call);
       }
-      Log.i(TAG, "node exited with " + code);
-      // Give the readers a moment to drain the last lines (the error, usually)
-      try {
-        Thread.sleep(200);
-      } catch (InterruptedException e) {
-        // report what there is
+    }).start();
+    new Reader(this, "stderr", p.getErrorStream(), null).start();
+    new Thread(new Runnable() {
+      @Override
+      public void run() {
+        int code;
+        try {
+          code = process.waitFor();
+        } catch (InterruptedException e) {
+          return;
+        }
+        Log.i(TAG, "node exited with " + code);
+        // Give the readers a moment to drain the last lines (the error, usually)
+        try {
+          Thread.sleep(200);
+        } catch (InterruptedException e) {
+          // report what there is
+        }
+        String output;
+        synchronized (tail) {
+          output = String.join("\n", tail);
+        }
+        if (!stopping) listener.onExit(code, output);
       }
-      String output;
-      synchronized (tail) {
-        output = String.join("\n", tail);
-      }
-      if (!stopping) listener.onExit(code, output);
     }, "node-wait").start();
   }
 
@@ -166,40 +172,59 @@ final class NodeProcess {
   /** SIGTERM, then SIGKILL if Node has not exited within a second. */
   void stop() {
     stopping = true;
-    Process p = process;
-    if (p == null) return;
+    if (process == null) return;
     Log.i(TAG, "stopping node");
-    p.destroy();
-    new Thread(() -> {
-      try {
-        if (!p.waitFor(1, TimeUnit.SECONDS)) p.destroyForcibly();
-      } catch (InterruptedException e) {
-        p.destroyForcibly();
+    process.destroy();
+    new Thread(new Runnable() {
+      @Override
+      public void run() {
+        try {
+          if (!process.waitFor(1, TimeUnit.SECONDS)) process.destroyForcibly();
+        } catch (InterruptedException e) {
+          process.destroyForcibly();
+        }
+        Log.i(TAG, "node stopped");
       }
-      Log.i(TAG, "node stopped");
     }, "node-stop").start();
   }
 
-  private interface LineHandler {
+  interface LineHandler {
     void onLine(String line);
   }
 
-  private void reader(String name, java.io.InputStream stream, LineHandler onLine) {
-    BufferedReader input = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
-    new Thread(() -> {
+  /**
+   * Each line of a stream of Node's to logcat, the tail and `onLine` (if any). A static class with its own
+   * fields rather than a closure: see MainActivity's note.
+   */
+  static final class Reader extends Thread {
+    final NodeProcess owner;
+    final String name;
+    final BufferedReader input;
+    final LineHandler onLine;
+
+    Reader(NodeProcess owner, String name, java.io.InputStream stream, LineHandler onLine) {
+      super("node-" + name);
+      this.owner = owner;
+      this.name = name;
+      this.input = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
+      this.onLine = onLine;
+    }
+
+    @Override
+    public void run() {
       try {
         for (String line; (line = input.readLine()) != null; ) {
           if (name.equals("stderr")) Log.w(TAG, line);
           else Log.i(TAG, line);
-          synchronized (tail) {
-            tail.addLast(line);
-            while (tail.size() > TAIL_LINES) tail.removeFirst();
+          synchronized (owner.tail) {
+            owner.tail.addLast(line);
+            while (owner.tail.size() > TAIL_LINES) owner.tail.removeFirst();
           }
-          onLine.onLine(line);
+          if (onLine != null) onLine.onLine(line);
         }
       } catch (IOException e) {
         // The stream closes when Node is killed: nothing left to read
       }
-    }, "node-" + name).start();
+    }
   }
 }
