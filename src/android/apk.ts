@@ -31,6 +31,8 @@ export interface ApkOptions {
   runtime: { entry: string } & Record<string, unknown>;
   /** Extra manifest lines (<uses-permission …/>). */
   permissions: readonly string[];
+  /** Extra lines inside <application> (the shell's components a permission needs). */
+  components?: readonly string[];
   icon?: string; // a PNG, replaces the shell's launcher icon
   /** A release key, or "none" (aligned, unsigned); without one, the debug key in the cache (a different one on every machine). */
   signing?: Signing | "none";
@@ -105,7 +107,11 @@ export async function buildApk(opts: ApkOptions): Promise<string> {
     };
     const template = await readFile(join(opts.shellDir, "AndroidManifest.xml"), "utf8");
     const permissions = opts.permissions.map((line) => `    ${line}`).join("\n");
-    await writeFile(join(work, "AndroidManifest.xml"), fillManifest(template, fields, { permissions }));
+    const components = (opts.components ?? []).map((line) => `        ${line}`).join("\n");
+    await writeFile(
+      join(work, "AndroidManifest.xml"),
+      fillManifest(template, fields, { permissions, components }),
+    );
 
     const res = join(work, "res");
     await cp(join(opts.shellDir, "res"), res, { recursive: true });

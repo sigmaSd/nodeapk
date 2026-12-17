@@ -85,6 +85,9 @@ from its settings, else maker and model: `os.hostname()` is always `localhost` o
   Tandem pairs this way.
 - `microphone`: the page may record sound (`getUserMedia` with audio, `MediaRecorder`); Android asks the user
   the first time.
+- `background`: the app keeps running when it leaves the screen, while Node says it's busy
+  (`nodeapk.busy`, below): a quiet notification shows meanwhile. Otherwise Android, and Xiaomi's freezer
+  within seconds, freeze the app, Node and its connections included.
 
 **Asking the shell**: the preload also defines `globalThis.nodeapk` (a request line on stdout, the answer on
 Node's stdin):
@@ -92,6 +95,8 @@ Node's stdin):
 - `await nodeapk.pickFolder()`: Android's folder picker; the chosen folder as a path
   (`/storage/emulated/0/Documents/X`, an SD card's `/storage/1A2B-3C4D/…`), or `null` if cancelled or not a
   local folder. Reading it needs `all-files`.
+- `const done = nodeapk.busy("Answering…")`: keeps the app running in the background, the notification
+  saying that, until `done()` (needs `background`). Counted: the notification goes when the last one is done.
 
 ## Results (2026-11-23)
 

@@ -6,7 +6,8 @@
 //     "icon": "app/icon.png",            launcher icon, a PNG (default: nodeapk's)
 //     "entry": "dist/android.mjs",       the file Node runs, ideally one bundled file
 //     "files": ["app/ui/dist"],          shipped too, at the same paths relative to the project
-//     "permissions": ["multicast"],      optional: "multicast", "all-files", "camera", "microphone"
+//     "permissions": ["multicast"],      optional: "multicast", "all-files", "camera", "microphone",
+//                                        "background"
 //     "versionCode": 10203               optional: Android's versionCode (default: from version, below)
 //     "devIcon": "app/icon-dev.png"      optional: the launcher icon of `--dev` builds (default: nodeapk's)
 //   }
@@ -38,7 +39,21 @@ export const PERMISSIONS = {
     '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
     '<uses-feature android:name="android.hardware.microphone" android:required="false" />',
   ],
+  // keep working while the app is in the background, as long as Node says it's busy (nodeapk.busy): the shell
+  // shows a notification meanwhile (a foreground service), so that Android and vendor freezers (Xiaomi's
+  // GreezeManager) leave the app running; Android 13+ asks once to show notifications
+  background: [
+    '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+    '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />',
+    '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+  ],
 } as const;
+/** What a permission adds inside <application> (the shell's components it needs). */
+export const COMPONENTS: Partial<Record<keyof typeof PERMISSIONS, readonly string[]>> = {
+  background: [
+    '<service android:name="dev.nodeapk.shell.BusyService" android:exported="false" android:foregroundServiceType="dataSync" />',
+  ],
+};
 export type Permission = keyof typeof PERMISSIONS;
 
 export interface AppConfig {

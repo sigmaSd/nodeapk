@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { buildApk, type Signing } from "./android/apk.ts";
 import { ensureNode } from "./android/runtime.ts";
 import { ensureSdk } from "./android/sdk.ts";
-import { type AppConfig, PERMISSIONS } from "./config.ts";
+import { type AppConfig, COMPONENTS, PERMISSIONS } from "./config.ts";
 import { cacheDir } from "./run.ts";
 
 /** nodeapk's own folder (shell/ lives there). */
@@ -71,8 +71,10 @@ export async function build(app: AppConfig, opts: BuildOptions = {}): Promise<st
         allFiles: app.permissions.includes("all-files"),
         camera: app.permissions.includes("camera"),
         microphone: app.permissions.includes("microphone"),
+        background: app.permissions.includes("background"),
       },
       permissions: app.permissions.flatMap((p) => PERMISSIONS[p]),
+      components: app.permissions.flatMap((p) => COMPONENTS[p] ?? []),
       icon: app.icon,
       signing: opts.signing,
       output: opts.output ?? join(app.dir, "dist", `${app.id}.apk`),

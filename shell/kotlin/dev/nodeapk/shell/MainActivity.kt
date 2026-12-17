@@ -21,6 +21,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -50,6 +51,8 @@ class MainActivity : Activity() {
   private var pendingPick: Long? = null // the pickFolder call waiting for the picker
   private var camera = false // the app declared the camera permission
   private var microphone = false // the app declared the microphone permission
+  private var background = false // the app declared the background permission
+  private var askedNotifications = false
   private var pendingMedia: PermissionRequest? = null // the page's getUserMedia waiting for Android's answer
   private var pendingResources: Array<String> = emptyArray() // what it gets once Android has said yes
   private val main = Handler(Looper.getMainLooper())
@@ -64,6 +67,7 @@ class MainActivity : Activity() {
     val options = AppOptions.read(this)
     camera = options.camera
     microphone = options.microphone
+    background = options.background
     if (options.multicastLock) multicast = Platform.multicastLock(this)
     if (options.allFiles) Platform.askAllFiles(this)
     Thread({ startNode(options) }, "node-start").start()
@@ -77,6 +81,7 @@ class MainActivity : Activity() {
   }
 
   override fun onDestroy() {
+    if (background) BusyService.set(this, null)
     node?.stop()
     multicast?.release()
     webView.destroy()
@@ -133,6 +138,23 @@ class MainActivity : Activity() {
           pendingPick = call.id
         } catch (e: Exception) {
           node.reply(call.id, null, "no folder picker on this phone: $e")
+        }
+      }
+      "busy" -> {
+        if (!background) return node.reply(call.id, null, "the app didn't ask for the background permission")
+        val text = if (call.args.isNull(0)) null else call.args.optString(0)
+        // Android 13+: showing the notification needs the user's yes, asked once; the app keeps running
+        // either way (the notification is then only in the task manager)
+        if (text != null && Build.VERSION.SDK_INT >= 33 && !askedNotifications &&
+          checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+          askedNotifications = true
+          requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATIONS)
+        }
+        try {
+          BusyService.set(this, text)
+          node.reply(call.id, null)
+        } catch (e: Exception) {
+          node.reply(call.id, null, "could not keep the app running: $e")
         }
       }
       else -> node.reply(call.id, null, "unknown nodeapk call ${call.method}")
@@ -292,6 +314,7 @@ class MainActivity : Activity() {
     private const val READY_TIMEOUT_S = 30
     private const val PICK_FOLDER = 2
     private const val MEDIA = 3
+    private const val NOTIFICATIONS = 4
   }
 }
 

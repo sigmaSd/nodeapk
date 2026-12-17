@@ -7,7 +7,10 @@ import { addToZip, fillManifest, releaseKeyArgs } from "../src/android/apk.ts";
 
 const template = readFileSync(new URL("../shell/AndroidManifest.xml", import.meta.url), "utf8");
 const fields = { package: "dev.example.app", label: "A & B", versionName: "1.0", versionCode: "3" };
-const raw = { permissions: '<uses-permission android:name="x" />' };
+const raw = {
+  permissions: '<uses-permission android:name="x" />',
+  components: '<service android:name="dev.nodeapk.shell.BusyService" />',
+};
 
 test("manifest: every field of the shell's template is filled, escaped", () => {
   const manifest = fillManifest(template, fields, raw);
@@ -15,6 +18,9 @@ test("manifest: every field of the shell's template is filled, escaped", () => {
   expect(manifest).toContain('package="dev.example.app"');
   expect(manifest).toContain('android:label="A &amp; B"');
   expect(manifest).toContain('<uses-permission android:name="x" />');
+  // components go inside <application>
+  expect(manifest.indexOf("<service")).toBeGreaterThan(manifest.indexOf("<application"));
+  expect(manifest.indexOf("<service")).toBeLessThan(manifest.indexOf("</application>"));
 });
 
 test("manifest: Node can be executed from the native library folder", () => {

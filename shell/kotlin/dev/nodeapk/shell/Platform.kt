@@ -25,13 +25,14 @@ class AppOptions(
   val allFiles: Boolean,
   val camera: Boolean,
   val microphone: Boolean,
+  val background: Boolean,
 ) {
   companion object {
     fun read(context: Context): AppOptions {
       val json = JSONObject(context.assets.open("nodeapk.json").bufferedReader().readText())
       return AppOptions(
         json.getString("entry"), json.optBoolean("multicastLock"), json.optBoolean("allFiles"), json.optBoolean("camera"),
-        json.optBoolean("microphone"),
+        json.optBoolean("microphone"), json.optBoolean("background"),
       )
     }
   }
@@ -79,9 +80,23 @@ function call(method, ...args) {
   });
 }
 
+let busy = 0;
 globalThis.nodeapk = {
   /** Android's folder picker: the chosen folder's path, or null (cancelled, or not a local folder). */
   pickFolder: () => call("pickFolder"),
+  /**
+   * Busy: the app keeps running in the background, a notification saying `text`, until the function this
+   * returns is called (the "background" permission). Counted: the notification goes with the last one.
+   */
+  busy: (text) => {
+    if (++busy === 1) call("busy", String(text)).catch(() => {});
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      if (--busy === 0) call("busy", null).catch(() => {});
+    };
+  },
 };
 """
 
