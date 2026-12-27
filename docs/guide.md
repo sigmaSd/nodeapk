@@ -79,5 +79,6 @@ Node's stdin):
 - `await nodeapk.pickFolder()`: Android's folder picker; the chosen folder as a path
   (`/storage/emulated/0/Documents/X`, an SD card's `/storage/1A2B-3C4D/…`), or `null` if cancelled or not a
   local folder. Reading it needs `all-files`.
+- `await nodeapk.share("Some text")`: Android's share sheet, for the user to choose the app the text goes to.
 - `const done = nodeapk.busy("Answering…")`: keeps the app running in the background, the notification
   saying that, until `done()` (needs `background`). Counted: the notification goes when the last one is done.

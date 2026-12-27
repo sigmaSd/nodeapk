@@ -48,6 +48,10 @@ let busy = 0;
 globalThis.nodeapk = {
   /** Android's folder picker: the chosen folder's path, or null (cancelled, or not a local folder). */
   pickFolder: () => call("pickFolder"),
+  /** Hands `text` to another app, Android's own sheet asking which; settled once that sheet is shown. */
+  share: async (text) => {
+    await call("share", String(text));
+  },
   /**
    * Busy: the app keeps running in the background, a notification saying `text`, until the function this
    * returns is called (the "background" permission). Counted: the notification goes with the last one.

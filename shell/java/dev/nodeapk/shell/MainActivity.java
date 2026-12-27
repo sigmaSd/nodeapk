@@ -222,6 +222,17 @@ public class MainActivity extends Activity implements Handler.Callback {
           node.reply(call.id, null, "no folder picker on this phone: " + e);
         }
         return;
+      case "share":
+        try {
+          Intent send = new Intent(Intent.ACTION_SEND);
+          send.setType("text/plain");
+          send.putExtra(Intent.EXTRA_TEXT, call.args.optString(0));
+          startActivity(Intent.createChooser(send, null));
+          node.reply(call.id, null);
+        } catch (Exception e) {
+          node.reply(call.id, null, "could not share: " + e);
+        }
+        return;
       case "busy":
         if (!background) {
           node.reply(call.id, null, "the app didn't ask for the background permission");
