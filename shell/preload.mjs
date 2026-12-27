@@ -18,6 +18,7 @@ if (servers.length) {
 let next = 0;
 let lines;
 const waiting = new Map();
+let webView; // the open window (openWebView)
 function call(method, ...args) {
   if (!lines) {
     // answers come on stdin; unref: waiting for one must not keep Node alive on its own
@@ -28,6 +29,14 @@ function call(method, ...args) {
       try {
         answer = JSON.parse(line);
       } catch {
+        return;
+      }
+      if (answer.event) {
+        if (answer.event === "webViewChanged") webView?.onChange(answer.data);
+        else if (answer.event === "webViewClosed") {
+          webView?.closed();
+          webView = undefined;
+        }
         return;
       }
       const w = waiting.get(answer.id);
@@ -48,6 +57,34 @@ let busy = 0;
 globalThis.nodeapk = {
   /** Android's folder picker: the chosen folder's path, or null (cancelled, or not a local folder). */
   pickFolder: () => call("pickFolder"),
+  /**
+   * Opens a site in a window of the app, apart from its page. `onChange` is told the window's address, and the
+   * cookies of the site `cookiesOf` (HttpOnly ones included), whenever either changes; the window comes with it, as
+   * the first change can come before this settles. One window at a time.
+   */
+  openWebView: async ({ url, cookiesOf = null, onChange }) => {
+    let closed;
+    const window = {
+      /** Hides the page behind `text`; null shows it again. */
+      cover: (text) => call("coverWebView", text),
+      close: () => call("closeWebView"),
+      /** Settled when the window is gone, whoever closed it. */
+      closed: new Promise((resolve) => (closed = resolve)),
+    };
+    const previous = webView;
+    webView = { onChange: (state) => onChange?.(state, window), closed };
+    try {
+      await call("openWebView", String(url), cookiesOf);
+    } catch (e) {
+      webView = previous;
+      throw e;
+    }
+    return window;
+  },
+  /** Removes what the WebView windows keep (cookies, storage): a site's, or everything. Done anyway as the app closes. */
+  clearWebViews: async (site = null) => {
+    await call("clearWebViews", site);
+  },
   /** Hands `text` to another app, Android's own sheet asking which; settled once that sheet is shown. */
   share: async (text) => {
     await call("share", String(text));

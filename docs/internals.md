@@ -21,6 +21,10 @@ APK
 4. If Node exits, the WebView is replaced by the exit code and the last 60 lines Node printed (a slow start
    only gets a note: see [results](results.md)). All of Node's output also goes to logcat (`adb logcat -s nodeapk`).
 5. Closing the activity stops Node (SIGTERM, then SIGKILL after 1 s).
+6. `nodeapk.openWebView` opens `WebViewActivity` in a process of its own (`:webview`): Android gives one WebView
+   store per process (`WebView.setDataDirectorySuffix`), so sites never share one with the app's page. The two
+   processes talk through a `ResultReceiver` each. Cookies have no change event (`CookieManager`): they're looked at
+   10 times a second, and Node is told only of changes. `WebViewStore`, a service in that process, clears the store.
 
 ## Layout
 

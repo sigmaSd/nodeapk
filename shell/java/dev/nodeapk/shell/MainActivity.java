@@ -30,6 +30,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.os.ResultReceiver;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
@@ -53,12 +54,16 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 public class MainActivity extends Activity implements Handler.Callback {
   static final int READY_TIMEOUT_S = 30;
   static final int PICK_FOLDER = 2;
   static final int MEDIA = 3;
   static final int NOTIFICATIONS = 4;
+  static final int WEB_VIEW = 5;
+  static final String WEB_VIEWS = "webViews"; // a preference: the WebView windows' store may not be empty
 
   WebView webView;
   TextView status;
@@ -67,6 +72,9 @@ public class MainActivity extends Activity implements Handler.Callback {
   NodeProcess node;
   WifiManager.MulticastLock multicast;
   Long pendingPick; // the pickFolder call waiting for the picker
+  Long pendingWebView; // the openWebView call waiting for its window
+  boolean webViewOpen = false;
+  ResultReceiver webViewCommands; // the open window's
   boolean camera = false; // the app declared the camera permission
   boolean microphone = false; // the app declared the microphone permission
   boolean background = false; // the app declared the background permission
@@ -81,6 +89,13 @@ public class MainActivity extends Activity implements Handler.Callback {
   boolean loaded = false; // the page is shown
   boolean exited = false; // Node is gone: its error stays on screen
   long startedAt = 0L;
+  /** What the WebView window's process says (WebViewActivity). */
+  final ResultReceiver webViewEvents = new ResultReceiver(main) {
+    @Override
+    protected void onReceiveResult(int event, Bundle data) {
+      onWebView(event, data);
+    }
+  };
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
@@ -94,6 +109,7 @@ public class MainActivity extends Activity implements Handler.Callback {
       showError("Could not read assets/nodeapk.json: " + e, "");
       return;
     }
+    clearWebViews(null); // the app was closed before it could
     camera = options.camera;
     microphone = options.microphone;
     background = options.background;
@@ -120,6 +136,7 @@ public class MainActivity extends Activity implements Handler.Callback {
   @Override
   protected void onDestroy() {
     if (background) BusyService.set(this, null);
+    clearWebViews(null);
     if (node != null) node.stop();
     if (multicast != null) multicast.release();
     webView.destroy();
@@ -222,6 +239,37 @@ public class MainActivity extends Activity implements Handler.Callback {
           node.reply(call.id, null, "no folder picker on this phone: " + e);
         }
         return;
+      case "openWebView":
+        if (webViewOpen) {
+          node.reply(call.id, null, "a WebView window is already open");
+          return;
+        }
+        try {
+          startActivityForResult(new Intent(this, WebViewActivity.class)
+            .putExtra(WebViewActivity.URL, call.args.getString(0))
+            .putExtra(WebViewActivity.COOKIES_OF, call.args.isNull(1) ? null : call.args.getString(1))
+            .putExtra(WebViewActivity.EVENTS, webViewEvents), WEB_VIEW);
+          getPreferences(MODE_PRIVATE).edit().putBoolean(WEB_VIEWS, true).apply();
+          webViewOpen = true;
+          pendingWebView = call.id; // answered once it's there (onWebView)
+        } catch (Exception e) {
+          node.reply(call.id, null, "could not open a WebView window: " + e);
+        }
+        return;
+      case "coverWebView":
+      case "closeWebView":
+        if (webViewCommands != null) {
+          Bundle data = new Bundle();
+          if (!call.args.isNull(0)) data.putString(WebViewActivity.TEXT, call.args.optString(0));
+          webViewCommands.send(
+            call.method.equals("closeWebView") ? WebViewActivity.CLOSE : WebViewActivity.COVER, data);
+        }
+        node.reply(call.id, null);
+        return;
+      case "clearWebViews":
+        clearWebViews(call.args.isNull(0) ? null : call.args.optString(0));
+        node.reply(call.id, null);
+        return;
       case "share":
         try {
           Intent send = new Intent(Intent.ACTION_SEND);
@@ -273,6 +321,15 @@ public class MainActivity extends Activity implements Handler.Callback {
   @Override
   @SuppressWarnings("deprecation") // still the simplest way without AndroidX
   protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    if (requestCode == WEB_VIEW) {
+      webViewOpen = false;
+      webViewCommands = null;
+      if (node == null) return;
+      if (pendingWebView != null) node.reply(pendingWebView, null, "the WebView window closed at once");
+      else node.event("webViewClosed", null);
+      pendingWebView = null;
+      return;
+    }
     if (requestCode != PICK_FOLDER) {
       super.onActivityResult(requestCode, resultCode, data);
       return;
@@ -284,6 +341,38 @@ public class MainActivity extends Activity implements Handler.Callback {
     String path = resultCode == RESULT_OK && uri != null ? Platform.treePath(uri) : null;
     if (uri != null && path == null) Log.w(NodeProcess.TAG, "picked " + uri + ", which isn't a local folder");
     if (node != null) node.reply(id, path);
+  }
+
+  void onWebView(int event, Bundle data) {
+    if (node == null || !webViewOpen) return;
+    data.setClassLoader(getClassLoader());
+    if (event == WebViewActivity.OPENED) {
+      webViewCommands = webViewCommandsIn(data);
+      if (pendingWebView != null) node.reply(pendingWebView, null);
+      pendingWebView = null;
+      return;
+    }
+    try {
+      node.event("webViewChanged", new JSONObject(data.getString(WebViewActivity.STATE)));
+    } catch (JSONException e) {
+      Log.w(NodeProcess.TAG, "unreadable WebView state: " + e);
+    }
+  }
+
+  @SuppressWarnings("deprecation") // the typed getParcelable needs API 33
+  static ResultReceiver webViewCommandsIn(Bundle data) {
+    return data.getParcelable(WebViewActivity.COMMANDS);
+  }
+
+  /** Clear the WebView windows' store (WebViewStore), if it was used: one site's part of it, or (null) all. */
+  void clearWebViews(String site) {
+    if (!getPreferences(MODE_PRIVATE).getBoolean(WEB_VIEWS, false)) return;
+    try {
+      startService(new Intent(this, WebViewStore.class).putExtra(WebViewStore.SITE, site));
+      if (site == null) getPreferences(MODE_PRIVATE).edit().remove(WEB_VIEWS).apply();
+    } catch (IllegalStateException e) {
+      // the app is in the background: at its next start
+    }
   }
 
   /** Copy assets/app/ to files/app/ unless this APK's copy is already there. */

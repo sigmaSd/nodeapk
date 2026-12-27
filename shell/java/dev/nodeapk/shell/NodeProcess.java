@@ -11,7 +11,8 @@
 //
 // Calls from Node to the shell (globalThis.nodeapk, defined by the preload in Platform.java) travel the same
 // pipes: a `nodeapk:call {"id":1,"method":"pickFolder","args":[]}` line on stdout, answered with
-// `{"id":1,"result":…}` (or "error") on Node's stdin.
+// `{"id":1,"result":…}` (or "error") on Node's stdin. What a WebView window does comes there too, unasked:
+// `{"event":"webViewChanged","data":{…}}`.
 package dev.nodeapk.shell;
 
 import android.util.Log;
@@ -149,19 +150,36 @@ final class NodeProcess {
 
   /** Answer a call: `result` is any JSON value (null included); `error` makes the call reject. */
   void reply(long id, Object result, String error) {
-    Process p = process;
-    if (p == null) return;
-    OutputStream out = p.getOutputStream();
     try {
       JSONObject json = new JSONObject().put("id", id);
       if (error != null) json.put("error", error);
       else json.put("result", result == null ? JSONObject.NULL : result);
+      send(json);
+    } catch (JSONException e) {
+      Log.w(TAG, "could not answer call " + id + ": " + e);
+    }
+  }
+
+  /** Tell Node something it didn't ask: `{"event":name,"data":…}`. */
+  void event(String name, JSONObject data) {
+    try {
+      send(new JSONObject().put("event", name).put("data", data == null ? JSONObject.NULL : data));
+    } catch (JSONException e) {
+      Log.w(TAG, "could not send " + name + ": " + e);
+    }
+  }
+
+  void send(JSONObject json) {
+    Process p = process;
+    if (p == null) return;
+    OutputStream out = p.getOutputStream();
+    try {
       synchronized (out) {
         out.write((json + "\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
       }
-    } catch (IOException | JSONException e) {
-      Log.w(TAG, "could not answer call " + id + ": " + e); // Node is gone
+    } catch (IOException e) {
+      Log.w(TAG, "could not write to node: " + e); // it is gone
     }
   }
 

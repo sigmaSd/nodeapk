@@ -30,6 +30,11 @@ tried: an actual sync.
 | `os` | ✓ memory, `homedir`, `tmpdir`, `loadavg`, uid; `os.cpus()` returns `[]` (`/proc/stat` is closed to apps) |
 | TypeScript entry | ✓ the demo runs `server.ts` as is (type stripping) |
 
+**WebView windows** (`nodeapk.openWebView`, 2026-12-27, same phone): the demo's sign-in to a fake site opens in 0.2 s
+in its own process, hands over an HttpOnly cookie, is covered before the site's next page shows (0 of 138 frames of
+a recording), and a second sign-in starts with no cookie, on http and on a real https site (chatgpt.com's login
+page, nine cookies, partitioned ones included). Not tried: a `__Host-` cookie.
+
 Lifecycle, checked on the phone:
 
 - **Start**: 0.77 s from launch to page when the app's files are already copied, 1.0–1.4 s on the first

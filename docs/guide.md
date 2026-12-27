@@ -79,6 +79,25 @@ Node's stdin):
 - `await nodeapk.pickFolder()`: Android's folder picker; the chosen folder as a path
   (`/storage/emulated/0/Documents/X`, an SD card's `/storage/1A2B-3C4D/…`), or `null` if cancelled or not a
   local folder. Reading it needs `all-files`.
+- `await nodeapk.openWebView({ url })`: a site in a window of the app, over its page, with the address shown and a
+  button to close it. For instance, to let the user sign in to a site the server uses in their name:
+
+  ```js
+  const window = await nodeapk.openWebView({
+    url: "https://example.com/login",
+    cookiesOf: "https://example.com", // optional: a site whose cookies onChange is told
+    onChange: ({ url, cookies }, window) => {
+      if (cookies.session) window.close(); // HttpOnly cookies are there too
+    },
+  });
+  await window.cover("Finishing…"); // hide the page behind a text; null shows it again
+  await window.closed; // by window.close() or by the user
+  ```
+
+  Links stay in the window (https only), and pages get no permission, file or download. Its cookies and storage are
+  apart from the app's page, and kept while the app is open: `await nodeapk.clearWebViews()` removes them sooner,
+  `clearWebViews("https://example.com")` one site's. The WebView doesn't hide what it is, so a site may refuse
+  it. One window at a time.
 - `await nodeapk.share("Some text")`: Android's share sheet, for the user to choose the app the text goes to.
 - `const done = nodeapk.busy("Answering…")`: keeps the app running in the background, the notification
   saying that, until `done()` (needs `background`). Counted: the notification goes when the last one is done.
