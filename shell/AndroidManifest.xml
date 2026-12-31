@@ -6,7 +6,8 @@
   - extractNativeLibs="true": Node (lib/<abi>/libnode.so) must exist as a real file in the native library
     folder, the only place an app may execute files from on Android 10+.
   - The activity's name is fully qualified: the package changes per app, the dex doesn't.
-  - configChanges: rotating or resizing must not recreate the activity (which would restart Node).
+  - configChanges: rotating, resizing or another font size must not recreate the activity (which would
+    restart Node).
   - minSdk 28: Node is built for API 28 (node-android's build.sh).
   - The theme (res/values/themes.xml, res/values-night/) follows the phone's dark mode at launch.
 -->
@@ -32,7 +33,7 @@
         <activity
             android:name="dev.nodeapk.shell.MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|smallestScreenSize|screenLayout|density|uiMode|navigation">
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|smallestScreenSize|screenLayout|density|uiMode|navigation|fontScale|fontWeightAdjustment">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -44,7 +45,7 @@
             android:exported="false"
             android:process=":webview"
             android:windowSoftInputMode="adjustResize"
-            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|smallestScreenSize|screenLayout|density|uiMode|navigation" />
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|smallestScreenSize|screenLayout|density|uiMode|navigation|fontScale|fontWeightAdjustment" />
         <service
             android:name="dev.nodeapk.shell.WebViewStore"
             android:exported="false"

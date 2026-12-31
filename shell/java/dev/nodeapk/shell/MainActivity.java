@@ -21,6 +21,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -38,6 +39,7 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.webkit.ConsoleMessage;
 import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -63,6 +65,7 @@ public class MainActivity extends Activity implements Handler.Callback {
   static final int MEDIA = 3;
   static final int NOTIFICATIONS = 4;
   static final int WEB_VIEW = 5;
+  static final int ALL_FILES = 6;
   static final String WEB_VIEWS = "webViews"; // a preference: the WebView windows' store may not be empty
 
   WebView webView;
@@ -72,6 +75,7 @@ public class MainActivity extends Activity implements Handler.Callback {
   NodeProcess node;
   WifiManager.MulticastLock multicast;
   Long pendingPick; // the pickFolder call waiting for the picker
+  Long pendingAllFiles; // the askAllFiles call waiting for the user's answer
   Long pendingWebView; // the openWebView call waiting for its window
   boolean webViewOpen = false;
   ResultReceiver webViewCommands; // the open window's
@@ -143,11 +147,37 @@ public class MainActivity extends Activity implements Handler.Callback {
     super.onDestroy();
   }
 
+  /**
+   * The page is asked first, with a "nodeapkback" event on its window: a page whose screens aren't addresses
+   * goes back by itself and calls preventDefault(). Otherwise the WebView's history, then out of the app.
+   */
   @Override
-  @SuppressWarnings("deprecation") // still the simplest back handling without AndroidX
   public void onBackPressed() {
-    if (webView.getVisibility() == View.VISIBLE && webView.canGoBack()) webView.goBack();
-    else super.onBackPressed();
+    if (webView.getVisibility() != View.VISIBLE) {
+      leave();
+      return;
+    }
+    webView.evaluateJavascript("window.dispatchEvent(new Event('nodeapkback', { cancelable: true }))",
+      new ValueCallback<String>() {
+        @Override
+        public void onReceiveValue(String notHandled) {
+          if ("false".equals(notHandled) || isFinishing() || isDestroyed()) return;
+          if (webView.canGoBack()) webView.goBack();
+          else leave();
+        }
+      });
+  }
+
+  @SuppressWarnings("deprecation") // still the simplest back handling without AndroidX
+  void leave() {
+    super.onBackPressed();
+  }
+
+  /** The font size changed (the manifest's configChanges): a WebView only reads it when it is made. */
+  @Override
+  public void onConfigurationChanged(Configuration config) {
+    super.onConfigurationChanged(config);
+    if (webView != null) webView.getSettings().setTextZoom(Math.round(config.fontScale * 100));
   }
 
   void startNode() {
@@ -239,6 +269,26 @@ public class MainActivity extends Activity implements Handler.Callback {
           node.reply(call.id, null, "no folder picker on this phone: " + e);
         }
         return;
+      case "hasAllFiles":
+        node.reply(call.id, Platform.hasAllFiles(this));
+        return;
+      case "askAllFiles":
+        if (Platform.hasAllFiles(this)) {
+          node.reply(call.id, true);
+          return;
+        }
+        if (pendingAllFiles != null) {
+          node.reply(call.id, null, "already asking for all files");
+          return;
+        }
+        try {
+          pendingAllFiles = call.id; // before asking: the answer may come at once
+          Platform.requestAllFiles(this, ALL_FILES);
+        } catch (Exception e) {
+          pendingAllFiles = null;
+          node.reply(call.id, null, "could not ask for all files: " + e);
+        }
+        return;
       case "openWebView":
         if (webViewOpen) {
           node.reply(call.id, null, "a WebView window is already open");
@@ -308,6 +358,20 @@ public class MainActivity extends Activity implements Handler.Callback {
 
   @Override
   public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+    if (requestCode == ALL_FILES) {
+      // Android 10 and before. Refused for good, Android doesn't ask any more: only the app's settings can change it
+      if (pendingAllFiles != null && permissions.length > 0 && !Platform.hasAllFiles(this)
+        && !shouldShowRequestPermissionRationale(permissions[0])) {
+        try {
+          startActivityForResult(Platform.appSettings(this), ALL_FILES);
+          return; // answered on the way back (onActivityResult)
+        } catch (Exception e) {
+          Log.w(NodeProcess.TAG, "could not open the app's settings: " + e);
+        }
+      }
+      answerAllFiles();
+      return;
+    }
     if (requestCode != MEDIA) return;
     PermissionRequest request = pendingMedia;
     if (request == null) return;
@@ -330,6 +394,10 @@ public class MainActivity extends Activity implements Handler.Callback {
       pendingWebView = null;
       return;
     }
+    if (requestCode == ALL_FILES) {
+      answerAllFiles();
+      return;
+    }
     if (requestCode != PICK_FOLDER) {
       super.onActivityResult(requestCode, resultCode, data);
       return;
@@ -341,6 +409,13 @@ public class MainActivity extends Activity implements Handler.Callback {
     String path = resultCode == RESULT_OK && uri != null ? Platform.treePath(uri) : null;
     if (uri != null && path == null) Log.w(NodeProcess.TAG, "picked " + uri + ", which isn't a local folder");
     if (node != null) node.reply(id, path);
+  }
+
+  /** Back from asking for all files: whether the app has them now, whatever the user did there. */
+  void answerAllFiles() {
+    Long id = pendingAllFiles;
+    pendingAllFiles = null;
+    if (id != null && node != null) node.reply(id, Platform.hasAllFiles(this));
   }
 
   void onWebView(int event, Bundle data) {

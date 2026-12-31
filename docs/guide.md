@@ -63,7 +63,8 @@ from its settings, else maker and model: `os.hostname()` is always `localhost` o
 - `multicast`: the shell holds a Wi-Fi multicast lock while the app is open (broadcast and multicast
   discovery).
 - `all-files`: the shell opens Android's "All files access" page on first start, so the app can use
-  `/storage/emulated/0/…`.
+  `/storage/emulated/0/…`. The user can refuse, or take it back later: Android then hides the files of other
+  apps without an error, as if they were deleted. Check `nodeapk.hasAllFiles()` before believing a list.
 - `camera`: the page may use the camera (`getUserMedia`); Android asks the user the first time. The WebView
   also has `BarcodeDetector` with `qr_code` (seen on Android 16), so reading QR codes needs no library:
   Tandem pairs this way.
@@ -79,6 +80,8 @@ Node's stdin):
 - `await nodeapk.pickFolder()`: Android's folder picker; the chosen folder as a path
   (`/storage/emulated/0/Documents/X`, an SD card's `/storage/1A2B-3C4D/…`), or `null` if cancelled or not a
   local folder. Reading it needs `all-files`.
+- `await nodeapk.hasAllFiles()`: whether the app has "All files access" right now.
+- `await nodeapk.askAllFiles()`: opens Android's page for it; once the user is back, whether the app has it.
 - `await nodeapk.openWebView({ url })`: a site in a window of the app, over its page, with the address shown and a
   button to close it. For instance, to let the user sign in to a site the server uses in their name:
 
@@ -101,3 +104,12 @@ Node's stdin):
 - `await nodeapk.share("Some text")`: Android's share sheet, for the user to choose the app the text goes to.
 - `const done = nodeapk.busy("Answering…")`: keeps the app running in the background, the notification
   saying that, until `done()` (needs `background`). Counted: the notification goes when the last one is done.
+
+**The Back button** goes back in the page's history, then leaves the app. A page that changes screens without
+changing its address handles it itself:
+
+```js
+window.addEventListener("nodeapkback", (event) => {
+  if (closeTheOpenScreen()) event.preventDefault(); // otherwise: history, then out of the app
+});
+```

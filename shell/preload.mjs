@@ -58,6 +58,13 @@ globalThis.nodeapk = {
   /** Android's folder picker: the chosen folder's path, or null (cancelled, or not a local folder). */
   pickFolder: () => call("pickFolder"),
   /**
+   * Whether the app sees the shared storage whole ("all-files"). The user can refuse it, or take it back later;
+   * Android then hides other apps' files without an error, as if they were deleted: ask before believing a list.
+   */
+  hasAllFiles: () => call("hasAllFiles"),
+  /** Opens Android's page (or question) for it; settled once the user is back, with whether the app has it now. */
+  askAllFiles: () => call("askAllFiles"),
+  /**
    * Opens a site in a window of the app, apart from its page. `onChange` is told the window's address, and the
    * cookies of the site `cookiesOf` (HttpOnly ones included), whenever either changes; the window comes with it, as
    * the first change can come before this settles. One window at a time.

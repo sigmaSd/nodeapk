@@ -74,3 +74,12 @@ test("openWebView: the shell's refusal is an error, and an event with no window 
   );
   expect(output).toStrictEqual(["a WebView window is already open"]);
 });
+
+test("all files: asked for only when missing, and each answer is the shell's", async () => {
+  const { calls, output } = await run(
+    alive(`if (!(await nodeapk.hasAllFiles())) console.log(await nodeapk.askAllFiles())`),
+    (method, id) => [{ id, result: method === "askAllFiles" }],
+  );
+  expect(output).toStrictEqual(["true"]);
+  expect(calls.map((c) => c.method)).toStrictEqual(["hasAllFiles", "askAllFiles"]);
+});

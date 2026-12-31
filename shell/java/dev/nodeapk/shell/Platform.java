@@ -7,6 +7,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Uri;
@@ -114,29 +115,52 @@ final class Platform {
   }
 
   /**
-   * Ask for access to the shared storage if the app wants it and doesn't have it: Android 11+ has a settings
-   * page for it ("All files access"); before, it's the storage permission. Asked once per install: a refusal
-   * stands until the user changes it in the settings.
+   * Whether the app sees the shared storage whole. Without it, Android 11+ gives no error: the files of other
+   * apps are missing from every list, as if deleted.
+   */
+  static boolean hasAllFiles(Context context) {
+    if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+    return context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+      == PackageManager.PERMISSION_GRANTED;
+  }
+
+  /**
+   * On first start, ask for access to the shared storage if the app wants it and doesn't have it. Once per
+   * install: after that, the app asks when it needs it (nodeapk.askAllFiles).
    */
   static void askAllFiles(Activity activity) {
     File asked = new File(activity.getFilesDir(), "nodeapk/asked-all-files");
-    if (asked.exists()) return;
-    if (Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()) return;
+    if (asked.exists() || hasAllFiles(activity)) return;
     asked.getParentFile().mkdirs();
     try {
       asked.createNewFile();
     } catch (IOException e) {
       // asked again next time: not worth failing for
     }
-    if (Build.VERSION.SDK_INT >= 30) {
-      try {
-        Uri uri = Uri.parse("package:" + activity.getPackageName());
-        activity.startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, uri));
-      } catch (Exception e) {
-        activity.startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
-      }
-    } else {
-      activity.requestPermissions(new String[] {Manifest.permission.WRITE_EXTERNAL_STORAGE}, 1);
+    requestAllFiles(activity, 1);
+  }
+
+  /**
+   * Android 11+ has a settings page for it ("All files access"); before, it's the storage permission. The
+   * activity is told under `requestCode` once the user is back or has answered.
+   */
+  @SuppressWarnings("deprecation") // still the simplest way without AndroidX
+  static void requestAllFiles(Activity activity, int requestCode) {
+    if (Build.VERSION.SDK_INT < 30) {
+      activity.requestPermissions(new String[] {Manifest.permission.WRITE_EXTERNAL_STORAGE}, requestCode);
+      return;
     }
+    try {
+      Uri uri = Uri.parse("package:" + activity.getPackageName());
+      activity.startActivityForResult(
+        new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, uri), requestCode);
+    } catch (Exception e) {
+      activity.startActivityForResult(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), requestCode);
+    }
+  }
+
+  /** The app's page in Android's settings. */
+  static Intent appSettings(Context context) {
+    return new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.getPackageName()));
   }
 }
